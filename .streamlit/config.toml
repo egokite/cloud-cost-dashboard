@@ -7,3 +7,6 @@ address = "localhost"
 [theme]
 base = "light"
 primaryColor = "#257de0"
+
+[client]
+toolbarMode = "viewer"
