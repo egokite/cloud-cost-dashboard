@@ -66,6 +66,9 @@ https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-D
 - [x] 11. 분석·탐지: 전월 대비 증감, 직전 3개월 평균 기준 예산, 급증 탐지
 - [x] 12. 대시보드·README: 월 선택과 월별 추이 추가
 
+챗봇:
+- [x] 13. 대시보드에 Gemini 챗봇 추가. 정답을 아는 질문 28개로 채점
+
 1~3단계는 MySQL 없이 진행한다. 단계가 끝나면 위 칸을 체크하고 커밋한다.
 
 ## 완성 기준

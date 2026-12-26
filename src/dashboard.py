@@ -1,15 +1,17 @@
 """대시보드(7단계, 12단계에서 6개월로 확장). 실행: .venv\\Scripts\\streamlit.exe run src\\dashboard.py"""
+import os
+
 import altair as alt
 import pandas as pd
 import streamlit as st
 
 from analyze import read_queries
+from chatbot import ask
 from db import connect
 from detect import MIN_INCREASE, THRESHOLD, spike_key
 from detect_months import MULTIPLIERS, WINDOW, daily_usage, find_spikes, plant
+from names import TEAM_NAMES, month_name, service_name
 
-# 화면에 보여줄 이름. 데이터의 원래 값은 바꾸지 않는다
-TEAM_NAMES = {"team-data": "데이터팀", "team-payments": "결제팀", "team-platform": "플랫폼팀"}
 WARNING_RATE = 0.9      # 예산의 90%를 넘으면 "주의"
 CLOUD_COLORS = alt.Scale(domain=["AWS", "GCP"], range=["#257de0", "#f47230"])
 KIND_COLORS = alt.Scale(domain=["사용료", "구독료", "세금"], range=["#00b894", "#f2a600", "#8a8a8a"])
@@ -39,18 +41,6 @@ def load_data():
     costs["charge_date"] = pd.to_datetime(costs["charge_date"])
     budgets["budget"] = budgets["budget"].astype(float)
     return costs, budgets, dict(series)
-
-
-def service_name(name):
-    """AWSGlue -> AWS Glue, AmazonEC2 -> Amazon EC2, BigQuery -> Google BigQuery"""
-    for brand in ("AWS", "Amazon", "Google"):
-        if name.startswith(brand):
-            return f"{brand} {name[len(brand):].strip()}"
-    return f"Google {name}"
-
-
-def month_name(month):
-    return f"{month[:4]}년 {int(month[5:])}월"
 
 
 def moved(now, before):
@@ -84,13 +74,58 @@ def spike_table(spikes):
     return table.style.format("${:,.0f}", subset=money).format("{:.1f}배", subset=["기준 대비"])
 
 
+EXAMPLES = ["5월에 예산을 초과한 팀은?", "5월에 비용이 가장 많이 늘어난 서비스는?", "5월에 이상 비용이 있었나요?"]
+
+
+@st.fragment      # 질문할 때 챗봇만 다시 그리고, 보고서는 그대로 둔다
+def chat_panel():
+    st.subheader("Chatbot", help="질문과 조회 결과는 Google Gemini로 전송됩니다.")
+    if not os.getenv("GEMINI_API_KEY"):
+        st.info("API 키가 필요합니다.")
+        return
+    chats = st.session_state.setdefault("chats", [])      # [(질문, 답변, 조회 내역)]
+    question = st.chat_input("질문을 입력하세요")
+    examples = st.empty()
+    if not chats and not question:                        # 예시는 첫 질문 전에만 보여준다
+        with examples.container():
+            for example in EXAMPLES:
+                if st.button(example, width="stretch"):
+                    question = example
+    if question:
+        examples.empty()
+        with st.spinner("조회 중"):
+            try:
+                answer, lookups = ask(question, [(q, a) for q, a, _ in chats])
+            except Exception as error:      # 챗봇 오류가 보고서 화면까지 멈추지 않게 한다
+                busy = getattr(error, "code", None) == 429
+                st.error("사용 한도 초과. 1분 뒤 다시 시도해 주세요." if busy else "답변 실패. 다시 시도해 주세요.")
+            else:
+                chats.append((question, answer, lookups))
+    for question, answer, lookups in reversed(chats):      # 최근 질문을 위에 둔다
+        st.markdown(f"**{question}**".replace("$", "\\$"))
+        st.write(answer.replace("$", "\\$"))
+        if lookups:
+            with st.expander("근거"):
+                for _, _, rows in lookups:
+                    st.dataframe(pd.DataFrame(rows), hide_index=True)
+
+
 st.set_page_config(page_title="클라우드 비용 보고서", layout="wide")
+# Streamlit은 페이지를 영어로 표시한다. 브라우저가 한국어를 다시 번역해 문장을 망가뜨리지 않게 막는다.
+st.iframe("""<script>
+const page = window.parent.document;
+page.documentElement.lang = "ko";
+page.documentElement.translate = false;
+page.head.insertAdjacentHTML("beforeend", '<meta name="google" content="notranslate">');
+</script>""", height=1)
 st.title("클라우드 비용 보고서")
 st.caption("대상: AWS, GCP | 단위: USD | 본 보고서는 가상 데이터로 작성되었으며, 월별 증가 추세는 가정치입니다.")
 
 costs, budgets, series = load_data()
 months = sorted(costs["month"].unique())
 spikes = find_spikes(series)
+with st.sidebar:
+    chat_panel()
 
 # 필터: 핵심 요약과 이상 비용에는 월만, 팀별 현황에는 월과 클라우드만 적용한다
 boxes = st.columns(3)
