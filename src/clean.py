@@ -2,6 +2,7 @@
 
 사용법: python src/clean.py raw      (원본)
         python src/clean.py planted  (오류를 심은 복사본)
+        python src/clean.py months   (6개월치)
         python src/clean.py official (공식 FOCUS 1만 행, 8단계 검증용)
 결과:   data/clean/<이름>/cost_clean.csv, dq_issue.csv
 """
@@ -46,6 +47,10 @@ def read_csv(path):
 
 def read_source(name):
     """데이터를 {클라우드: [(파일 이름, 행 번호, 행)]}으로 읽는다."""
+    if name == "months":          # 월마다 파일 이름이 같아, 앞에 월을 붙여 구분한다
+        folders = sorted(Path("data/months").iterdir())
+        return {cloud: [(f"{folder.name}/{file_name(cloud)}", n, row) for folder in folders
+                        for n, row in enumerate(read_csv(folder / file_name(cloud)), start=1)] for cloud in TAGS}
     if name != "official":
         return {cloud: [(file_name(cloud), n, row) for n, row in
                         enumerate(read_csv(Path("data") / name / file_name(cloud)), start=1)] for cloud in TAGS}
@@ -135,7 +140,7 @@ def main(name):
 
         duplicates = sum(i["issue"] == "duplicate" for i in issues)
         missing = sum(i["issue"] == "missing_tag" for i in issues)
-        kept = len({r["source_row"] for r in clean})
+        kept = len({(r["source_file"], r["source_row"]) for r in clean})
         print(f"\n[{cloud}] 입력 {len(rows):,}행 - 중복 {duplicates}행 = 남은 원본 {kept:,}행 -> 배분 후 {len(clean):,}행")
         print(f"  태그 누락: {missing}건")
         for before, after in (("BilledCost", "billed_cost"), ("EffectiveCost", "effective_cost")):

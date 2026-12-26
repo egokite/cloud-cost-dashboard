@@ -2,6 +2,7 @@
 
 사용법: python src/load.py raw      (원본 -> finops)
         python src/load.py planted  (오류를 심은 복사본 -> finops_planted)
+        python src/load.py months   (6개월치 -> finops_months)
         python src/load.py official (공식 FOCUS 1만 행 -> finops_official)
 """
 import sys
