@@ -28,17 +28,22 @@ WHERE ranking <= 5
 ORDER BY cloud, ranking;
 
 -- name: 3. 팀별 비용과 예산
-SELECT c.team,
-       SUM(IF(c.cloud = 'aws', c.effective_cost, 0)) AS aws,
-       SUM(IF(c.cloud = 'gcp', c.effective_cost, 0)) AS gcp,
-       SUM(c.effective_cost) AS effective,
-       SUM(IF(c.charge_category = 'Purchase', c.effective_cost, 0)) AS subscription,
+-- 비용을 팀별로 먼저 합친 뒤 예산을 붙인다. 먼저 붙이면 team에 같은 팀이 두 줄일 때 비용이 두 배가 된다.
+WITH team_cost AS (
+    SELECT team,
+           SUM(IF(cloud = 'aws', effective_cost, 0)) AS aws,
+           SUM(IF(cloud = 'gcp', effective_cost, 0)) AS gcp,
+           SUM(effective_cost) AS effective,
+           SUM(IF(charge_category = 'Purchase', effective_cost, 0)) AS subscription
+    FROM cost_clean
+    GROUP BY team
+)
+SELECT c.team, c.aws, c.gcp, c.effective, c.subscription,
        t.monthly_budget AS budget,
-       SUM(c.effective_cost) / t.monthly_budget * 100 AS budget_used_pct
-FROM cost_clean c
+       c.effective / t.monthly_budget * 100 AS budget_used_pct
+FROM team_cost c
 LEFT JOIN team t ON t.team = c.team      -- 예산이 없는 unassigned도 빠지지 않게 한다
-GROUP BY c.team, t.monthly_budget
-ORDER BY effective DESC;
+ORDER BY c.effective DESC;
 
 -- name: 4. 일별 비용
 -- 29~31일에는 나눠 놓은 월 단위 비용만 있어 추이에서 뺀다.

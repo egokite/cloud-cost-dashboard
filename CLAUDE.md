@@ -45,7 +45,9 @@ https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-D
 ## 테이블
 - `cost_raw`: 원본 그대로. 출처 파일과 행 번호 포함
 - `cost_clean`: 날짜, 클라우드, 계정, 서비스, 분류, 청구 종류, 팀, 환경, 비용센터, 두 가지 비용
-- `team`: 팀, 예산(가상 값). 비용센터는 팀과 1:1이 아니어서 `cost_clean`에만 둔다
+- `team`: 팀당 한 행. 팀, 예산(가상 값). 비용센터는 팀과 1:1이 아니어서 `cost_clean`에만 둔다
+
+예산은 비용을 팀별로 합친 뒤에 붙인다. 먼저 붙이면 팀이 두 행일 때 비용이 중복된다.
 - `dq_issue`: 검증에 걸린 행과 이유
 
 금액은 FLOAT이 아니라 DECIMAL을 쓰고, 원본 소수 자릿수를 확인해 잘리지 않게 정한다.
