@@ -6,7 +6,7 @@ import mysql.connector
 from dotenv import load_dotenv
 
 # 원본과 오류를 심은 복사본이 섞이지 않도록 데이터베이스를 나눈다.
-DATABASES = {"raw": "finops", "planted": "finops_planted"}
+DATABASES = {"raw": "finops", "planted": "finops_planted", "official": "finops_official"}
 
 
 def connect(name="raw", create=False):

@@ -2,12 +2,13 @@
 
 사용법: python src/load.py raw      (원본 -> finops)
         python src/load.py planted  (오류를 심은 복사본 -> finops_planted)
+        python src/load.py official (공식 FOCUS 1만 행 -> finops_official)
 """
 import sys
 from decimal import Decimal
 from pathlib import Path
 
-from clean import TAGS, file_name, read_csv
+from clean import read_csv, read_source
 from db import DATABASES, connect
 
 BUDGETS = [("team-data", 150000), ("team-payments", 150000), ("team-platform", 150000)]  # 가상 값
@@ -38,10 +39,8 @@ def compare(cursor, table, rows, billed, effective):
 
 
 def main(name):
-    raw = []
-    for cloud in TAGS:
-        for number, row in enumerate(read_csv(Path("data") / name / file_name(cloud)), start=1):
-            raw.append({"source_file": file_name(cloud), "source_row": number, **row})
+    raw = [{"source_file": file, "source_row": number, **row}
+           for items in read_source(name).values() for file, number, row in items]
     clean = read_csv(Path("data/clean") / name / "cost_clean.csv")
     issues = read_csv(Path("data/clean") / name / "dq_issue.csv")
 
@@ -57,7 +56,8 @@ def main(name):
     insert(cursor, "cost_raw", raw)
     insert(cursor, "cost_clean", clean)
     insert(cursor, "dq_issue", issues)
-    insert(cursor, "team", [{"team": t, "monthly_budget": b} for t, b in BUDGETS])
+    if name != "official":        # 공식 데이터의 팀에는 예산이 없다
+        insert(cursor, "team", [{"team": t, "monthly_budget": b} for t, b in BUDGETS])
 
     ok = compare(cursor, "cost_raw", raw, "BilledCost", "EffectiveCost")
     ok = compare(cursor, "cost_clean", clean, "billed_cost", "effective_cost") and ok

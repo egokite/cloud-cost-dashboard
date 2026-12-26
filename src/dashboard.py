@@ -6,6 +6,7 @@ import streamlit as st
 from db import connect
 from detect import MIN_INCREASE, THRESHOLD, daily_usage, find_spikes
 
+WARNING_RATE = 0.9      # 예산의 90%를 넘으면 "주의"
 CLOUD_COLORS = alt.Scale(domain=["AWS", "GCP"], range=["#257de0", "#f47230"])
 KIND_COLORS = alt.Scale(domain=["사용료", "구독료", "세금"], range=["#00b894", "#f2a600", "#8a8a8a"])
 
@@ -38,6 +39,15 @@ def load_spikes(name):
     spikes = find_spikes(daily_usage(conn))
     conn.close()
     return spikes
+
+
+def budget_status(rate):
+    """예산 집행률을 세 단계로 나눈다. 예산이 없는 팀은 비교하지 않는다."""
+    if pd.isna(rate):
+        return "예산 없음"
+    if rate > 1:
+        return "초과"
+    return "주의" if rate > WARNING_RATE else "정상"
 
 
 def spike_table(spikes):
@@ -145,12 +155,13 @@ with right:
     if cloud == "전체":
         teams["예산"] = teams.index.map(budgets)
         teams["집행률"] = teams["합계"] / teams["예산"]
-        teams["상태"] = ["초과" if rate > 1 else "예산 내" for rate in teams["집행률"]]
+        teams["상태"] = [budget_status(rate) for rate in teams["집행률"]]
     teams = teams.sort_values("합계", ascending=False).rename_axis("팀")
     money = teams.columns.difference(["집행률", "상태"])
     st.dataframe(teams.style.format("${:,.0f}", subset=money)
                  .format("{:.1%}", subset=teams.columns.intersection(["집행률"])), width="stretch")
-    st.caption("팀 선택과 관계없이 전체 팀을 표시합니다. 예산은 가상 값입니다.")
+    st.caption("팀 선택과 관계없이 전체 팀을 표시합니다. "
+               f"상태: {WARNING_RATE:.0%} 이하 정상, 100% 이하 주의, 100% 초과는 초과. 예산은 가상 값입니다.")
 
 # 6. 이상 비용: 필터와 상관없이 전체 서비스를 검사
 st.subheader("이상 비용 탐지")

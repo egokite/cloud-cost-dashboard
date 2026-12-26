@@ -2,6 +2,7 @@
 
 사용법: python src/clean.py raw      (원본)
         python src/clean.py planted  (오류를 심은 복사본)
+        python src/clean.py official (공식 FOCUS 1만 행, 8단계 검증용)
 결과:   data/clean/<이름>/cost_clean.csv, dq_issue.csv
 """
 import csv
@@ -16,6 +17,14 @@ TAGS = {
     "aws": {"team": "Owner", "environment": "Environment", "cost_center": "CostCenter"},
     "gcp": {"team": "owner", "environment": "environment", "cost_center": "cost-center"},
 }
+# 공식 데이터에는 Owner 태그가 없어 가장 비슷한 태그를 팀으로 쓴다. AWS·Oracle에는 비용센터가 없다.
+OFFICIAL_TAGS = {
+    "aws": {"team": "business_unit", "environment": "environment", "cost_center": "CostCenter"},
+    "microsoft": {"team": "org", "environment": "env", "cost_center": "CostCenter"},
+    "oracle": {"team": "business_unit", "environment": "environment", "cost_center": "CostCenter"},
+}
+OFFICIAL_FILE = "focus_sample_10000.csv"
+EMPTY = ("", "NULL")              # 공식 데이터는 빈 값을 NULL이라는 글자로 적는다
 CLEAN_COLUMNS = [
     "charge_date", "cloud", "account", "service", "service_category", "charge_category",
     "team", "environment", "cost_center", "billed_cost", "effective_cost",
@@ -35,6 +44,23 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
+def read_source(name):
+    """데이터를 {클라우드: [(파일 이름, 행 번호, 행)]}으로 읽는다."""
+    if name != "official":
+        return {cloud: [(file_name(cloud), n, row) for n, row in
+                        enumerate(read_csv(Path("data") / name / file_name(cloud)), start=1)] for cloud in TAGS}
+    source = {cloud: [] for cloud in OFFICIAL_TAGS}
+    for n, row in enumerate(read_csv(Path("data/official") / OFFICIAL_FILE), start=1):
+        del row["Id"]             # 행마다 붙은 일련번호라, 남겨 두면 중복을 찾을 수 없다
+        source[row["ProviderName"].lower()].append((OFFICIAL_FILE, n, row))
+    return source
+
+
+def count_days(start, end):
+    """청구 기간이 걸쳐 있는 날짜 수. 끝 시각은 기간에 포함되지 않는다."""
+    return max(1, ((end - timedelta(microseconds=1)).date() - start.date()).days + 1)
+
+
 def write_csv(path, columns, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as f:
@@ -51,15 +77,15 @@ def split_cost(cost, days):
     return [daily] * (days - 1) + [cost - daily * (days - 1)]
 
 
-def clean_cloud(cloud, rows):
+def clean_cloud(cloud, items, tag_names):
     """한 클라우드의 행을 정제해 (정제 행, 문제 행, 중복으로 뺀 금액)을 돌려준다."""
     clean, issues, seen = [], [], set()
     removed = {"BilledCost": Decimal(0), "EffectiveCost": Decimal(0)}
 
-    for number, row in enumerate(rows, start=1):
-        source = {"source_file": file_name(cloud), "source_row": number}
+    for file, number, row in items:
+        source = {"source_file": file, "source_row": number}
 
-        # 1. 65개 컬럼이 모두 같은 행은 첫 행만 남긴다.
+        # 1. 모든 컬럼이 같은 행은 첫 행만 남긴다.
         key = tuple(row.values())
         if key in seen:
             issues.append({"cloud": cloud, **source, "issue": "duplicate", "detail": "앞 행과 모든 값이 같음"})
@@ -69,9 +95,9 @@ def clean_cloud(cloud, rows):
         seen.add(key)
 
         # 2. 태그 이름을 통일한다. 없으면 기록하되, 비용은 버리지 않는다.
-        tags = json.loads(row["Tags"] or "{}")
+        tags = {} if row["Tags"] in EMPTY else json.loads(row["Tags"])
         labels = {}
-        for name, original in TAGS[cloud].items():
+        for name, original in tag_names.items():
             labels[name] = tags.get(original) or UNKNOWN
             if labels[name] == UNKNOWN:
                 issues.append({"cloud": cloud, **source, "issue": "missing_tag", "detail": name})
@@ -79,7 +105,7 @@ def clean_cloud(cloud, rows):
         # 3. 여러 날에 걸친 비용은 하루씩 나눈다. 1시간·24시간 행은 그대로 하루다.
         start = datetime.fromisoformat(row["ChargePeriodStart"])
         end = datetime.fromisoformat(row["ChargePeriodEnd"])
-        days = max(1, (end - start).days)
+        days = count_days(start, end)
         billed = split_cost(Decimal(row["BilledCost"]), days)
         effective = split_cost(Decimal(row["EffectiveCost"]), days)
         for i in range(days):
@@ -100,9 +126,10 @@ def clean_cloud(cloud, rows):
 
 def main(name):
     all_clean, all_issues = [], []
-    for cloud in TAGS:
-        rows = read_csv(Path("data") / name / file_name(cloud))
-        clean, issues, removed = clean_cloud(cloud, rows)
+    tag_names = OFFICIAL_TAGS if name == "official" else TAGS
+    for cloud, items in read_source(name).items():
+        rows = [row for _, _, row in items]
+        clean, issues, removed = clean_cloud(cloud, items, tag_names[cloud])
         all_clean += clean
         all_issues += issues
 
