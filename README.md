@@ -37,13 +37,7 @@ AWS와 GCP의 청구 데이터를 MySQL 한 곳에 모아 팀·서비스별로 �
 
 ## 처리 과정
 
-```
-FOCUS CSV (AWS, GCP 6개월, 105,000행)
-  → Python 정제: 태그 이름 통일, 월 단위 비용 배분, 중복·누락 검사
-  → MySQL: cost_raw, cost_clean, dq_issue, team(5월 한 달용 예산)
-  → SQL 분석, 급증 탐지
-  → Streamlit 대시보드, 챗봇
-```
+![청구 데이터가 대시보드와 챗봇까지 가는 흐름](docs/architecture.svg)
 
 [FOCUS](https://focus.finops.org)는 클라우드마다 다른 청구 데이터를 같은 칸으로 맞춘 공개 표준입니다.
 
