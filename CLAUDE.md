@@ -52,7 +52,7 @@ https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-D
 
 ## 단계
 - [x] 1. 준비: 폴더, Git, 가상환경, 데이터 생성
-- [ ] 2. 탐색: 행 수·기간·합계를 기대값과 비교하고 `docs/data_notes.md` 작성
+- [x] 2. 탐색: 행 수·기간·합계를 기대값과 비교하고 `docs/data_notes.md` 작성
 - [ ] 3. 정제·검증: 컬럼 선택, 태그 통일, 월 단위 비용 배분, 중복·누락 검사
 - [ ] 4. MySQL 적재: 적재 전후 행 수와 금액 비교. 다시 실행해도 중복되지 않게
 - [ ] 5. SQL 분석: 클라우드별, 클라우드별 상위 5개 서비스, 팀별, 일별, 분류별
