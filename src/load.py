@@ -57,7 +57,7 @@ def main(name):
     insert(cursor, "cost_raw", raw)
     insert(cursor, "cost_clean", clean)
     insert(cursor, "dq_issue", issues)
-    if name != "official":        # 공식 데이터의 팀에는 예산이 없다
+    if name in ("raw", "planted"):   # 6개월치 예산은 SQL로 계산하고, 공식 데이터에는 예산이 없다
         insert(cursor, "team", [{"team": t, "monthly_budget": b} for t, b in BUDGETS])
 
     ok = compare(cursor, "cost_raw", raw, "BilledCost", "EffectiveCost")
