@@ -45,7 +45,7 @@ https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-D
 ## 테이블
 - `cost_raw`: 원본 그대로. 출처 파일과 행 번호 포함
 - `cost_clean`: 날짜, 클라우드, 계정, 서비스, 분류, 청구 종류, 팀, 환경, 비용센터, 두 가지 비용
-- `team`: 팀, 비용센터, 예산(가상 값)
+- `team`: 팀, 예산(가상 값). 비용센터는 팀과 1:1이 아니어서 `cost_clean`에만 둔다
 - `dq_issue`: 검증에 걸린 행과 이유
 
 금액은 FLOAT이 아니라 DECIMAL을 쓰고, 원본 소수 자릿수를 확인해 잘리지 않게 정한다.
@@ -53,7 +53,7 @@ https://raw.githubusercontent.com/FinOps-Open-Cost-and-Usage-Spec/FOCUS-Sample-D
 ## 단계
 - [x] 1. 준비: 폴더, Git, 가상환경, 데이터 생성
 - [x] 2. 탐색: 행 수·기간·합계를 기대값과 비교하고 `docs/data_notes.md` 작성
-- [ ] 3. 정제·검증: 컬럼 선택, 태그 통일, 월 단위 비용 배분, 중복·누락 검사
+- [x] 3. 정제·검증: 컬럼 선택, 태그 통일, 월 단위 비용 배분, 중복·누락 검사
 - [ ] 4. MySQL 적재: 적재 전후 행 수와 금액 비교. 다시 실행해도 중복되지 않게
 - [ ] 5. SQL 분석: 클라우드별, 클라우드별 상위 5개 서비스, 팀별, 일별, 분류별
 - [ ] 6. 급증 탐지: 서비스별로 평소와 비교. 심은 3건 중 찾은 수와 오탐 수 기록
