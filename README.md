@@ -4,7 +4,16 @@ AWS와 GCP의 청구 데이터를 MySQL 한 곳에 모아 팀·서비스별로 �
 
 > **가상 데이터를 사용합니다**(2025년 12월 ~ 2026년 5월). 비용이 매달 늘어나는 추세도 직접 가정한 것입니다. 어느 클라우드가 더 싸다는 결론은 내리지 않습니다.
 
+**사용 기술:** Python 3.11, MySQL 8.4, SQL(윈도 함수), Streamlit, Altair
+
 ![대시보드](docs/dashboard.png)
+
+## 대시보드로 답할 수 있는 질문
+
+- 이번 달 비용은 얼마이고, 지난달보다 무엇이 늘었나? (구독료와 사용료, 서비스별로 표시)
+- 어느 팀이 예산을 넘었나? (직전 3개월 평균의 110%와 비교)
+- 어느 클라우드의 어느 팀이 어떤 서비스에 얼마를 썼나? (월, 클라우드, 부서 선택)
+- 평소보다 비용이 크게 뛴 날이 있나?
 
 ## 결과
 
@@ -83,6 +92,17 @@ Copy-Item .env.example .env      # .env를 열어 MySQL 비밀번호를 입력
 .venv\Scripts\python.exe -X utf8 src\load.py official
 .venv\Scripts\python.exe -X utf8 src\check_official.py
 ```
+
+## 파일 구조
+
+| 위치 | 내용 |
+|---|---|
+| `src/make_months.py`, `src/plant_errors.py` | 가상 데이터 생성, 시험용 오류 심기 |
+| `src/clean.py`, `src/load.py` | 정제와 검증, MySQL 적재와 전후 비교 |
+| `src/analyze.py`, `sql/` | 분석 SQL 실행, 테이블 정의 |
+| `src/detect_months.py`, `src/detect.py` | 급증 탐지와 채점(6개월, 한 달) |
+| `src/dashboard.py` | 대시보드 |
+| `docs/` | 데이터 탐색 기록, 설계 결정, 분석과 채점 결과 |
 
 ## 한계
 
