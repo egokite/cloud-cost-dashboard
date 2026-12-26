@@ -8,6 +8,8 @@ from db import connect
 from detect import MIN_INCREASE, THRESHOLD, spike_key
 from detect_months import MULTIPLIERS, WINDOW, daily_usage, find_spikes, plant
 
+# 화면에 보여줄 이름. 데이터의 원래 값은 바꾸지 않는다
+TEAM_NAMES = {"team-data": "데이터팀", "team-payments": "결제팀", "team-platform": "플랫폼팀"}
 WARNING_RATE = 0.9      # 예산의 90%를 넘으면 "주의"
 CLOUD_COLORS = alt.Scale(domain=["AWS", "GCP"], range=["#257de0", "#f47230"])
 KIND_COLORS = alt.Scale(domain=["사용료", "구독료", "세금"], range=["#00b894", "#f2a600", "#8a8a8a"])
@@ -33,9 +35,28 @@ def load_data():
     series = daily_usage(conn)
     conn.close()
     costs["cost"] = costs["cost"].astype(float)
+    costs["service"] = costs["service"].map(service_name)
     costs["charge_date"] = pd.to_datetime(costs["charge_date"])
     budgets["budget"] = budgets["budget"].astype(float)
     return costs, budgets, dict(series)
+
+
+def service_name(name):
+    """AWSGlue -> AWS Glue, AmazonEC2 -> Amazon EC2, BigQuery -> Google BigQuery"""
+    for brand in ("AWS", "Amazon", "Google"):
+        if name.startswith(brand):
+            return f"{brand} {name[len(brand):].strip()}"
+    return f"Google {name}"
+
+
+def month_name(month):
+    return f"{month[:4]}년 {int(month[5:])}월"
+
+
+def moved(now, before):
+    """증감을 문장으로 쓴다. 예: 6.3% 증가"""
+    rate = now / before - 1
+    return f"{abs(rate):.1%} {'증가' if rate >= 0 else '감소'}"
 
 
 def change(now, before):
@@ -45,7 +66,7 @@ def change(now, before):
 
 def budget_status(rate):
     if pd.isna(rate):
-        return "산정 불가"
+        return "미산정"
     if rate > 1:
         return "초과"
     return "주의" if rate > WARNING_RATE else "정상"
@@ -56,15 +77,16 @@ def spike_table(spikes):
     table = pd.DataFrame(spikes)
     table["times"] = table["cost"] / table["usual"]
     table["cloud"] = table["cloud"].str.upper()
+    table["service"] = table["service"].map(service_name)
     table = table[["date", "cloud", "service", "usual", "cost", "increase", "times"]]
-    table.columns = ["발생일", "클라우드", "서비스", "평소 일 비용", "당일 비용", "증가액", "평소 대비"]
-    money = ["평소 일 비용", "당일 비용", "증가액"]
-    return table.style.format("${:,.0f}", subset=money).format("{:.1f}배", subset=["평소 대비"])
+    table.columns = ["발생일", "클라우드", "서비스", "기준 비용", "발생 비용", "증가액", "기준 대비"]
+    money = ["기준 비용", "발생 비용", "증가액"]
+    return table.style.format("${:,.0f}", subset=money).format("{:.1f}배", subset=["기준 대비"])
 
 
-st.set_page_config(page_title="클라우드 비용 현황", layout="wide")
-st.title("클라우드 비용 현황")
-st.caption("AWS, GCP · 단위 USD · 가상 데이터 기준(월별 증가 추세는 가정한 값)")
+st.set_page_config(page_title="클라우드 비용 보고서", layout="wide")
+st.title("클라우드 비용 보고서")
+st.caption("대상: AWS, GCP | 단위: USD | 본 보고서는 가상 데이터로 작성되었으며, 월별 증가 추세는 가정치입니다.")
 
 costs, budgets, series = load_data()
 months = sorted(costs["month"].unique())
@@ -72,9 +94,9 @@ spikes = find_spikes(series)
 
 # 필터: 핵심 요약과 이상 비용에는 월만, 팀별 현황에는 월과 클라우드만 적용한다
 boxes = st.columns(3)
-month = boxes[0].selectbox("기준 월", months[::-1])
+month = boxes[0].selectbox("기준 월", months[::-1], format_func=month_name)
 cloud = boxes[1].selectbox("클라우드", ["전체", *sorted(costs["cloud"].unique())])
-team = boxes[2].selectbox("팀", ["전체", *sorted(costs["team"].unique())])
+team = boxes[2].selectbox("부서", ["전체", *sorted(costs["team"].unique())], format_func=lambda t: TEAM_NAMES.get(t, t))
 last_month = months[months.index(month) - 1] if month != months[0] else None
 
 all_teams = costs if cloud == "전체" else costs[costs["cloud"] == cloud]
@@ -88,37 +110,43 @@ month_spikes = [s for s in spikes if s["date"].startswith(month)]
 company = costs[costs["month"] == month]
 company_before = costs[costs["month"] == last_month]
 company_total = company["cost"].sum()
+headline = f"{month_name(month)} 클라우드 비용 ${company_total:,.0f}"
 lines = []
 if last_month:
-    by_service = (company.groupby(["cloud", "service"])["cost"].sum()
-                  - company_before.groupby(["cloud", "service"])["cost"].sum())
-    top_cloud, top_service = by_service.idxmax()
-    lines.append(f"**비용:** 총 ${company_total:,.0f}, 전월 대비 {change(company_total, company_before['cost'].sum())}")
-    lines.append(f"**최대 증가 서비스:** {top_cloud} {top_service}, 전월보다 ${by_service.max():,.0f} 증가")
-else:
-    lines.append(f"**비용:** 총 ${company_total:,.0f} (첫 달이라 전월 비교 없음)")
+    total_before = company_before["cost"].sum()
+    kinds, kinds_before = (d.groupby("kind")["cost"].sum() for d in (company, company_before))
+    by_service = company.groupby("service")["cost"].sum() - company_before.groupby("service")["cost"].sum()
+    headline += f", 전월 대비 {moved(company_total, total_before)}"
+    lines.append(f"**증감 요인:** 구독료 {moved(kinds['구독료'], kinds_before['구독료'])}, "
+                 f"사용료 {moved(kinds['사용료'], kinds_before['사용료'])}. "
+                 f"증가액이 가장 큰 서비스는 {by_service.idxmax()}(+${by_service.max():,.0f})")
 if len(budget):
     gap = company_total - budget.sum()
-    over = [t for t, cost in company.groupby("team")["cost"].sum().items() if cost > budget[t]]
-    lines.append(f"**예산:** ${budget.sum():,.0f}의 {company_total / budget.sum():.1%}로 "
-                 f"${abs(gap):,.0f} {'초과' if gap > 0 else '여유'} (초과 팀: {', '.join(over) or '없음'})")
+    over = [TEAM_NAMES.get(t, t) for t, cost in company.groupby("team")["cost"].sum().items() if cost > budget[t]]
+    lines.append(f"**예산 집행:** 예산 ${budget.sum():,.0f} 대비 ${abs(gap):,.0f} {'초과' if gap > 0 else '여유'}"
+                 f"(집행률 {company_total / budget.sum():.1%}). "
+                 + (f"예산 초과 부서: {', '.join(over)}" if over else "전 부서 예산 내 집행"))
 else:
-    lines.append("**예산:** 직전 3개월 데이터가 없어 산정 불가")
-lines.append(f"**확인 필요:** 평소 수준을 크게 벗어난 비용 {len(month_spikes)}건" if last_month
-             else "**이상 비용:** 비교할 과거 데이터가 없어 검사하지 않음")
+    lines.append("**예산 집행:** 산정 기준인 직전 3개월 실적이 없어 미산정")
+if not last_month:
+    lines.append("**이상 비용:** 비교 기준 기간이 없어 점검 대상에서 제외")
+elif month_spikes:
+    lines.append(f"**이상 비용:** {len(month_spikes)}건 탐지, 담당 부서의 원인 확인 필요")
+else:
+    lines.append("**이상 비용:** 탐지된 항목 없음")
 with st.container(border=True):
-    st.markdown(f"**{month} 핵심 요약 (전사 기준)**\n" + "\n".join(f"- {line}" for line in lines).replace("$", "\\$"))
+    st.markdown((f"#### {headline}\n" + "\n".join(f"- {line}" for line in lines)).replace("$", "\\$"))
 
 # 2. 주요 지표
 total, total_before = view["cost"].sum(), before["cost"].sum()
 kind_now, kind_before = (d.groupby("kind")["cost"].sum() for d in (view, before))
 tiles = st.columns(4)
 tiles[0].metric("총 비용", f"${total:,.0f}", change(total, total_before), delta_color="inverse",
-                help="사용료, 구독료, 세금의 합계. 아래 작은 숫자는 전월 대비 증감률입니다.")
+                help="사용료, 구독료, 세금 합계. 하단은 전월 대비 증감률.")
 # 예산은 두 클라우드를 합친 금액이라 하나만 볼 때는 비교하지 않는다
 team_budget = budget.sum() if team == "전체" else budget.get(team, 0)
-tiles[1].metric("예산 집행률", f"{total / team_budget:.1%}" if cloud == "전체" and team_budget else "해당 없음",
-                help="총 비용 ÷ 예산. 클라우드를 선택했거나 직전 3개월 데이터가 없으면 표시하지 않습니다.")
+tiles[1].metric("예산 집행률", f"{total / team_budget:.1%}" if cloud == "전체" and team_budget else "미산정",
+                help="총 비용 ÷ 예산. 예산은 클라우드 통합 기준이며 직전 3개월 실적이 있어야 산정됩니다.")
 for tile, kind in zip(tiles[2:], ["사용료", "구독료"]):
     cost = kind_now.get(kind, 0)
     tile.metric(f"{kind} (비중 {cost / total:.1%})", f"${cost:,.0f}", change(cost, kind_before.get(kind, 0)),
@@ -127,7 +155,7 @@ for tile, kind in zip(tiles[2:], ["사용료", "구독료"]):
 # 3. 월별, 일별 추이
 left, right = st.columns(2, gap="large")
 with left:
-    st.subheader("월별 비용")
+    st.subheader("월별 비용 추이")
     monthly = history.groupby(["month", "cloud"], as_index=False)["cost"].sum()
     x = alt.X("month:N", title=None, axis=alt.Axis(labelAngle=0))
     bars = alt.Chart(monthly).mark_bar(size=24, stroke="white", strokeWidth=1).encode(
@@ -139,7 +167,7 @@ with left:
         dy=-8, color="#191919").encode(x=x, y="cost:Q", text=alt.Text("cost:Q", format="$,.3s"))
     st.altair_chart((bars + labels).properties(height=280), width="stretch")
 with right:
-    st.subheader(f"{month} 일별 비용")
+    st.subheader(f"일별 비용 추이 ({month_name(month)})")
     daily = view[view["charge_date"].dt.day <= 28].groupby(["charge_date", "cloud"], as_index=False)["cost"].sum()
     st.altair_chart(
         alt.Chart(daily).mark_line(strokeWidth=2, point=alt.OverlayMarkDef(size=60)).encode(
@@ -152,16 +180,15 @@ with right:
         ).properties(height=280),
         width="stretch",
     )
-    st.caption("29일 이후는 월 단위 요금의 일할 금액만 집계되어 제외했습니다. 월 비용에는 포함됩니다.")
+    st.caption("29일 이후는 월정액 배분액만 반영되어 그래프에서 제외. 월 합계에는 포함.")
 
 # 4. 서비스
 left, right = st.columns(2, gap="large")
-named, named_before = (d.assign(service=d["cloud"] + " " + d["service"]) for d in (view, before))
-service_total = named.groupby("service")["cost"].sum()
+service_total = view.groupby("service")["cost"].sum()
 with left:
-    st.subheader("비용 상위 5개 서비스")
+    st.subheader("서비스별 비용 상위 5")
     top = service_total.nlargest(5)
-    bars = named[named["service"].isin(top.index)].groupby(["service", "kind"], as_index=False)["cost"].sum()
+    bars = view[view["service"].isin(top.index)].groupby(["service", "kind"], as_index=False)["cost"].sum()
     bars["order"] = bars["kind"].map({"사용료": 0, "구독료": 1, "세금": 2})
     y = alt.Y("service:N", title=None, sort=list(top.index), axis=alt.Axis(labelLimit=220))
     chart = alt.Chart(bars).mark_bar(size=22, stroke="white", strokeWidth=1).encode(
@@ -175,17 +202,17 @@ with left:
         x="cost:Q", y=y, text=alt.Text("cost:Q", format="$,.0f"))
     st.altair_chart((chart + labels).properties(height=280), width="stretch")
 with right:
-    st.subheader("전월보다 많이 늘어난 서비스")
+    st.subheader("전월 대비 증가 상위 5")
     if last_month:
-        rise = pd.DataFrame({"전월": named_before.groupby("service")["cost"].sum(), "당월": service_total}).fillna(0)
+        rise = pd.DataFrame({"전월": before.groupby("service")["cost"].sum(), "당월": service_total}).fillna(0)
         rise["증가액"] = rise["당월"] - rise["전월"]
         rise = rise[rise["증가액"] > 0].nlargest(5, "증가액").rename_axis("서비스")
         st.dataframe(rise.style.format("${:,.0f}"), width="stretch")
     else:
-        st.info("첫 달이라 비교할 전월 데이터가 없습니다.")
+        st.info("전월 실적이 없어 비교할 수 없습니다.")
 
 # 5. 팀별 예산
-st.subheader("팀별 예산 집행 현황")
+st.subheader("부서별 예산 집행 현황")
 now = all_teams[all_teams["month"] == month]
 teams = now.pivot_table(index="team", columns="cloud", values="cost", aggfunc="sum", fill_value=0)
 teams["합계"] = teams.sum(axis=1)
@@ -197,37 +224,36 @@ if cloud == "전체":
     teams["집행률"] = teams["합계"] / teams["예산"]
     teams["상태"] = [budget_status(rate) for rate in teams["집행률"]]
     money.append("예산")
-teams = teams.sort_values("합계", ascending=False).rename_axis("팀")
+teams = teams.sort_values("합계", ascending=False).rename(index=TEAM_NAMES).rename_axis("부서")
 st.dataframe(teams.style.format("${:,.0f}", subset=money, na_rep="-")
              .format("{:+.1%}", subset=teams.columns.intersection(["전월 대비"]))
              .format("{:.1%}", subset=teams.columns.intersection(["집행률"]), na_rep="-"), width="stretch")
-st.caption(f"예산은 팀별 직전 3개월 평균의 110%입니다. {WARNING_RATE:.0%} 이하 정상, 100% 이하 주의, 100% 초과는 초과입니다. "
-           "팀 선택과 관계없이 전체 팀을 표시합니다.")
+st.caption(f"예산: 부서별 직전 3개월 평균 비용의 110%. 상태 기준: 정상({WARNING_RATE:.0%} 이하), 주의(100% 이하), 초과(100% 초과). "
+           "부서 선택과 무관하게 전 부서 표시.")
 
 # 6. 이상 비용
-st.subheader("이상 비용 탐지")
+st.subheader("이상 비용 탐지 내역")
 if month_spikes:
     st.dataframe(spike_table(month_spikes), hide_index=True, width="stretch")
 elif last_month:
-    st.info("평소 수준을 크게 벗어난 비용이 없습니다.")
+    st.info("탐지된 이상 비용이 없습니다.")
 else:
-    st.info("첫 달은 비교할 과거 데이터가 없어 검사하지 않습니다.")
-st.caption("전체 클라우드와 팀의 사용료 기준입니다. 원인은 담당 팀 확인이 필요합니다.")
+    st.info("비교 기준 기간이 없어 점검 대상에서 제외했습니다.")
+st.caption(f"전사 일별 사용료 기준. 기준 비용은 해당 서비스의 직전 {WINDOW}일치 중앙값.")
 
-with st.expander("탐지 기준과 정확도 검증"):
+with st.expander("탐지 기준 및 정확도"):
     planted, answers = plant(series)
     found = {spike_key(s) for s in find_spikes(planted)}
-    st.markdown(f"""서비스별 직전 {WINDOW}일치 사용료의 중앙값을 평소 수준으로 보고, 평소 변동 폭의 {THRESHOLD}배를 넘으면서 {MIN_INCREASE}달러 이상 증가한 날을 표시합니다.
-
-급증 {len(answers)}건을 의도적으로 넣은 시험에서 **{len(found & set(answers))}건을 탐지하고 {len(set(answers) - found)}건을 놓쳤으며, {len(found - set(answers))}건을 잘못 탐지했습니다.**""")
-    results = pd.DataFrame([{"급증 크기": f"{t}배", "시험": sum(a[0] == t for a in answers.values()),
+    st.markdown(f"""- **탐지 기준:** 서비스별 직전 {WINDOW}일치 사용료의 중앙값을 기준 비용으로 설정하고, 평상시 변동 폭의 {THRESHOLD}배를 넘으면서 {MIN_INCREASE}달러 이상 증가한 날을 이상 비용으로 분류
+- **검증 결과:** 급증 {len(answers)}건을 임의로 삽입한 시험에서 {len(found & set(answers))}건 탐지, {len(set(answers) - found)}건 미탐지, {len(found - set(answers))}건 오탐지""")
+    results = pd.DataFrame([{"급증 규모": f"{t}배", "삽입": sum(a[0] == t for a in answers.values()),
                              "탐지": sum(a[0] == t and k in found for k, a in answers.items())} for t in MULTIPLIERS])
     st.dataframe(results, hide_index=True)
 
 with st.expander("용어 정의"):
     st.markdown("""
-- **사용료**: 사용량에 따라 청구되는 비용(예: 서버 가동 시간)
-- **구독료**: 사용량과 별개로 청구되는 비용(예: 서비스 구독 요금)
-- **예산 집행률**: 총 비용 ÷ 예산. 100%를 넘으면 예산 초과
-- **이상 비용**: 하루 사용료가 해당 서비스의 평소 수준을 크게 벗어난 경우
+- **사용료:** 사용량에 비례하여 청구되는 비용(예: 서버 가동 시간)
+- **구독료:** 사용량과 별도로 청구되는 비용(예: 서비스 구독 요금)
+- **예산 집행률:** 예산 대비 총 비용의 비율
+- **이상 비용:** 일별 사용료가 해당 서비스의 평상시 수준을 크게 벗어난 항목
 """)
